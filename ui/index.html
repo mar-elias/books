@@ -153,7 +153,14 @@
             </div>
           </div>
           <div class="detail-row">
-            <label>Notes <textarea id="field-notes" rows="7" dir="auto"></textarea></label>
+            <label>Notes
+              <div class="notes-field">
+                <div id="field-notes-highlight" class="notes-highlight" aria-hidden="true">
+                  <div class="notes-highlight-body"></div>
+                </div>
+                <textarea id="field-notes" rows="7" dir="auto"></textarea>
+              </div>
+            </label>
             <div id="cover-preview-frame" hidden>
               <img id="cover-preview" alt="" />
               <span id="notes-preview" class="notes-mark" hidden aria-label="Notes">

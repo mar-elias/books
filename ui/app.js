@@ -921,6 +921,7 @@ function openBookDialog(book) {
   document.querySelector("#field-added").value = book ? formatBookDate(book.addedAt) : "";
   document.querySelector("#field-modified").value = book ? formatBookDate(book.modifiedAt) : "";
   document.querySelector("#field-notes").value = book && book.notes ? book.notes : "";
+  document.querySelector("#field-notes").scrollTop = 0;
   selectColor(book && book.color ? book.color : "");
   selectRating(book ? book.rating : null);
   renderPicker(
@@ -952,6 +953,28 @@ function openBookDialog(book) {
   syncNotesPreview();
   document.querySelector("#book-status").textContent = "";
   bookDialog.showModal();
+  syncNotesHighlight();
+}
+
+function syncNotesHighlight() {
+  const textarea = document.querySelector("#field-notes");
+  const frame = document.querySelector("#field-notes-highlight");
+  const body = frame.firstElementChild;
+  const lines = textarea.value.split("\n");
+  const fragment = document.createDocumentFragment();
+  for (const line of lines) {
+    const row = document.createElement("span");
+    row.className = "notes-line";
+    row.textContent = line;
+    fragment.append(row);
+  }
+  body.replaceChildren(fragment);
+  const scrollbar = textarea.offsetWidth - textarea.clientWidth;
+  const rtl = getComputedStyle(textarea).direction === "rtl";
+  body.style.paddingLeft = rtl ? `${10 + scrollbar}px` : "";
+  body.style.paddingRight = rtl ? "" : `${10 + scrollbar}px`;
+  body.style.transform = `translate(${-textarea.scrollLeft}px, ${-textarea.scrollTop}px)`;
+  frame.style.height = `${textarea.offsetHeight}px`;
 }
 
 function syncNotesPreview() {
@@ -1491,6 +1514,10 @@ function bind() {
     if (!event.target.closest(".picker")) closePickers();
   });
   document.querySelector("#field-notes-path").addEventListener("input", syncNotesPreview);
+  const notesField = document.querySelector("#field-notes");
+  notesField.addEventListener("input", syncNotesHighlight);
+  notesField.addEventListener("scroll", syncNotesHighlight);
+  new ResizeObserver(syncNotesHighlight).observe(notesField);
   document.querySelector("#book-form").addEventListener("submit", (event) => {
     saveBook(event).catch((error) => {
       document.querySelector("#book-status").textContent = errorText(error);

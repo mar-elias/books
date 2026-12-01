@@ -383,8 +383,53 @@ input[type="search"], input[type="text"], textarea {
 textarea {
   resize: vertical;
   min-height: 96px;
-  unicode-bidi: plaintext;
+  unicode-bidi: isolate;
   text-align: start;
+}
+
+.notes-field {
+  position: relative;
+  width: 50%;
+}
+
+.notes-highlight {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid transparent;
+  background: var(--sheet);
+  pointer-events: none;
+}
+
+.notes-highlight-body,
+#field-notes {
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.notes-highlight-body {
+  padding: 8px 10px;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  unicode-bidi: isolate;
+  text-align: start;
+}
+
+.notes-line {
+  display: block;
+  min-height: 1.45em;
+  background: #f6e29a;
+  unicode-bidi: isolate;
+}
+
+#field-notes {
+  position: relative;
+  display: block;
+  margin: 0;
+  background: transparent;
+  caret-color: var(--ink);
 }
 
 input[type="search"] { width: 220px; }
@@ -865,15 +910,13 @@ dialog input[type="text"], dialog textarea { width: 100%; box-sizing: border-box
 
 @container (max-width: 620px) {
   .book-fields,
-  .detail-row,
-  .mark-fields { grid-template-columns: 1fr; }
+  .detail-row { grid-template-columns: 1fr; }
 }
 
 .mark-fields {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  column-gap: 24px;
-  align-items: start;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
 }
 
 .color-field {
@@ -1018,8 +1061,8 @@ dialog input[type="text"], dialog textarea { width: 100%; box-sizing: border-box
 
 #cover-preview-frame {
   position: relative;
-  width: 120px;
-  height: 180px;
+  width: 240px;
+  height: 360px;
   margin-top: 12px;
   background: var(--sheet);
   box-shadow: var(--shadow);
