@@ -909,10 +909,9 @@ function openBookDialog(book) {
   document.querySelector("#field-file").value = "";
   document.querySelector("#field-file").placeholder = "Can be left empty, otherwise must be a valid path";
   document.querySelector("#field-cover").value = "";
-  document.querySelector("#field-cover").placeholder = book
-    ? "Leave empty to keep this cover"
-    : "Leave empty to use the first page";
+  document.querySelector("#field-cover").placeholder = "Leave empty to use the first page";
   document.querySelector("#field-notes-path").value = book && book.notesPath ? book.notesPath : "";
+  document.querySelector("#field-notes-path").placeholder = "Path to a txt notes file";
   document.querySelector("#field-title").value = book ? book.title : "";
   document.querySelector("#field-author").value = book ? book.author : "";
   document.querySelector("#field-year").value = book && book.year != null ? String(book.year) : "";

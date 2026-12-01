@@ -389,7 +389,7 @@ textarea {
 
 .notes-field {
   position: relative;
-  width: 50%;
+  width: 100%;
 }
 
 .notes-highlight {
@@ -850,6 +850,18 @@ dialog::backdrop { background: rgba(36, 31, 26, 0.35); }
 
 dialog form { padding: 18px 18px 16px; }
 
+#book-form:has(#cover-preview-frame:not([hidden])) {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
+  column-gap: 16px;
+  align-items: start;
+}
+
+#book-form:has(#cover-preview-frame:not([hidden])) > #cover-preview-frame {
+  grid-column: 2;
+  align-self: start;
+}
+
 dialog h2 {
   margin: 0 0 14px;
   font-family: "Arial", sans-serif;
@@ -874,7 +886,6 @@ dialog input[type="text"], dialog textarea { width: 100%; box-sizing: border-box
 }
 
 .book-fields > .wide,
-.book-fields > .detail-row,
 .book-fields > .date-fields,
 .book-fields > .choice-fields,
 .book-fields > .mark-fields { grid-column: 1 / -1; }
@@ -901,16 +912,14 @@ dialog input[type="text"], dialog textarea { width: 100%; box-sizing: border-box
   cursor: default;
 }
 
-.detail-row {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  column-gap: 16px;
-  align-items: start;
-}
-
 @container (max-width: 620px) {
   .book-fields,
-  .detail-row { grid-template-columns: 1fr; }
+  #book-form:has(#cover-preview-frame:not([hidden])) { grid-template-columns: 1fr; }
+
+  #book-form:has(#cover-preview-frame:not([hidden])) > #cover-preview-frame {
+    grid-column: 1;
+    width: min(240px, 100%);
+  }
 }
 
 .mark-fields {
@@ -1061,9 +1070,8 @@ dialog input[type="text"], dialog textarea { width: 100%; box-sizing: border-box
 
 #cover-preview-frame {
   position: relative;
-  width: 240px;
-  height: 360px;
-  margin-top: 12px;
+  width: 100%;
+  aspect-ratio: 2 / 3;
   background: var(--sheet);
   box-shadow: var(--shadow);
 }
