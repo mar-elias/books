@@ -35,6 +35,15 @@ const SORT_KEY = "books-sort";
 const SIDEBAR_KEY = "books-sidebar";
 const BOOK_SORTS = new Set([
   "title",
+  "title-desc",
+  "author-asc",
+  "author-desc",
+  "year-asc",
+  "year-desc",
+  "category-asc",
+  "category-desc",
+  "tag-asc",
+  "tag-desc",
   "added-desc",
   "added-asc",
   "modified-desc",
@@ -42,11 +51,13 @@ const BOOK_SORTS = new Set([
   "rating-desc",
   "rating-asc",
 ]);
+const BOOK_VIEWS = new Set(["shelf", "list"]);
 const SORT_ALIASES = { newest: "added-desc", oldest: "added-asc" };
 let zoomLevel = ZOOM_DEFAULT;
 let bookSort = "title";
+let bookView = "shelf";
 const sidebarOpen = { category: true, tag: true };
-const viewEdits = { zoom: false, sort: false, sidebar: false };
+const viewEdits = { zoom: false, sort: false, view: false, sidebar: false };
 let viewReady = false;
 
 const libraryNav = document.querySelector("#library-nav");
@@ -150,6 +161,10 @@ function canonicalSort(value) {
   return BOOK_SORTS.has(stored) ? stored : "title";
 }
 
+function canonicalView(value) {
+  return BOOK_VIEWS.has(value) ? value : "shelf";
+}
+
 function localViewSeed() {
   const seed = {};
   try {
@@ -184,12 +199,14 @@ function clearLocalView() {
 function applyView(settings) {
   if (!viewEdits.zoom) zoomLevel = clampZoom(settings.zoom);
   if (!viewEdits.sort) bookSort = canonicalSort(settings.bookSort);
+  if (!viewEdits.view) bookView = canonicalView(settings.bookView);
   if (!viewEdits.sidebar) {
     const sidebar = settings.sidebar || {};
     sidebarOpen.category = sidebar.category !== false;
     sidebarOpen.tag = sidebar.tag !== false;
   }
   applyZoom();
+  applyBookView();
   applySidebarSection("category");
   applySidebarSection("tag");
   const bookSortControl = document.querySelector("#book-sort");
@@ -205,7 +222,7 @@ async function loadViewSettings() {
   }
   applyView(settings);
   viewReady = true;
-  if (viewEdits.zoom || viewEdits.sort || viewEdits.sidebar) await persistView();
+  if (viewEdits.zoom || viewEdits.sort || viewEdits.view || viewEdits.sidebar) await persistView();
   clearLocalView();
 }
 
@@ -216,6 +233,7 @@ async function persistView() {
       settings: {
         zoom: zoomLevel,
         bookSort,
+        bookView,
         sidebar: {
           category: sidebarOpen.category,
           tag: sidebarOpen.tag,
@@ -245,17 +263,44 @@ function setSidebarOpen(kind, open) {
   applySidebarSection(kind);
 }
 
+function applyBookView() {
+  const shelf = document.querySelector("#view-shelf");
+  const list = document.querySelector("#view-list");
+  if (shelf) shelf.setAttribute("aria-pressed", bookView === "shelf" ? "true" : "false");
+  if (list) list.setAttribute("aria-pressed", bookView === "list" ? "true" : "false");
+  const zoom = document.querySelector(".zoom");
+  if (zoom) zoom.hidden = bookView === "list" && viewState.kind !== "authors";
+}
+
+function setBookView(next) {
+  bookView = canonicalView(next);
+  viewEdits.view = true;
+  persistView();
+  content.classList.toggle("list-view", bookView === "list" && viewState.kind !== "authors");
+  applyBookView();
+  if (viewState.kind !== "authors") renderBooks();
+}
+
 function setBookSort(next) {
   bookSort = BOOK_SORTS.has(next) ? next : "title";
+  const control = document.querySelector("#book-sort");
+  if (control && control.value !== bookSort) control.value = bookSort;
   viewEdits.sort = true;
   persistView();
   if (viewState.kind !== "authors") renderBooks();
 }
 
-function bookStamp(book) {
-  const key = bookSort.startsWith("modified") ? "modifiedAt" : "addedAt";
-  const value = book[key];
-  return typeof value === "string" && value ? value : null;
+function sortParts(sort) {
+  if (sort === "title") return { key: "title", desc: false };
+  const split = sort.lastIndexOf("-");
+  return { key: sort.slice(0, split), desc: sort.endsWith("-desc") };
+}
+
+function nextColumnSort(key) {
+  const current = sortParts(bookSort);
+  if (current.key !== key) return key === "title" ? "title" : `${key}-asc`;
+  if (key === "title") return current.desc ? "title" : "title-desc";
+  return current.desc ? `${key}-asc` : `${key}-desc`;
 }
 
 function formatBookDate(value) {
@@ -275,27 +320,38 @@ function bookRating(book) {
   return Number.isInteger(book.rating) && book.rating >= 0 && book.rating <= 5 ? book.rating : null;
 }
 
-function compareBooks(a, b) {
-  if (bookSort.startsWith("rating")) {
-    const ratingA = bookRating(a);
-    const ratingB = bookRating(b);
-    if (ratingA == null && ratingB != null) return 1;
-    if (ratingA != null && ratingB == null) return -1;
-    if (ratingA != null && ratingB != null && ratingA !== ratingB) {
-      return bookSort.endsWith("desc") ? ratingB - ratingA : ratingA - ratingB;
-    }
-  } else if (bookSort !== "title") {
-    const stampA = bookStamp(a);
-    const stampB = bookStamp(b);
-    if (stampA == null && stampB != null) return 1;
-    if (stampA != null && stampB == null) return -1;
-    if (stampA != null && stampB != null && stampA !== stampB) {
-      const order = stampA.localeCompare(stampB);
-      return bookSort.endsWith("desc") ? -order : order;
-    }
+function compareText(a, b) {
+  return a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
+}
+
+function bookSortValue(book, key) {
+  if (key === "title") return book.title || null;
+  if (key === "author") return (book.authorLabel || "").trim() || null;
+  if (key === "year") return Number.isInteger(book.year) ? book.year : null;
+  if (key === "rating") return bookRating(book);
+  if (key === "category") return (book.categories || []).join(", ").trim() || null;
+  if (key === "tag") return (book.tags || []).join(", ").trim() || null;
+  if (key === "added" || key === "modified") {
+    const value = book[key === "modified" ? "modifiedAt" : "addedAt"];
+    return typeof value === "string" && value ? value : null;
   }
-  const byTitle = a.title.localeCompare(b.title, undefined, { sensitivity: "base", numeric: true });
-  if (byTitle !== 0) return byTitle;
+  return book.title || null;
+}
+
+function compareBooks(a, b) {
+  const { key, desc } = sortParts(bookSort);
+  const left = bookSortValue(a, key);
+  const right = bookSortValue(b, key);
+  if (left == null && right != null) return 1;
+  if (left != null && right == null) return -1;
+  if (left != null && right != null && left !== right) {
+    const order = typeof left === "number" ? left - right : compareText(String(left), String(right));
+    if (order !== 0) return desc ? -order : order;
+  }
+  if (key !== "title") {
+    const byTitle = compareText(a.title, b.title);
+    if (byTitle !== 0) return byTitle;
+  }
   return a.id - b.id;
 }
 
@@ -490,6 +546,8 @@ function render() {
   renderNameNav(tagNav, tags, "tag");
   renderLists();
   content.classList.toggle("authors-view", viewState.kind === "authors");
+  content.classList.toggle("list-view", bookView === "list" && viewState.kind !== "authors");
+  applyBookView();
   if (viewState.kind === "authors") renderAuthors();
   else renderBooks();
   if (catalogDialog.open) renderCatalog();
@@ -625,7 +683,17 @@ function renderLists() {
 function renderBooks() {
   const filtering = query().length > 0;
   const visible = books.filter((book) => bookMatches(book, query())).sort(compareBooks);
+  const restoreSort = document.activeElement?.closest?.(".book-list-col")?.dataset.sort || "";
+  const previous = content.querySelector(".book-list");
+  const scrollTop = previous ? previous.scrollTop : 0;
   content.replaceChildren();
+  if (bookView === "list") {
+    content.append(bookList(visible, filtering));
+    const list = content.querySelector(".book-list");
+    if (scrollTop && list) list.scrollTop = scrollTop;
+    if (restoreSort) list?.querySelector(`[data-sort="${restoreSort}"]`)?.focus();
+    return;
+  }
   if (visible.length === 0) {
     content.append(emptyState(filtering));
     return;
@@ -634,6 +702,100 @@ function renderBooks() {
   grid.className = "grid";
   for (const book of visible) grid.append(bookTile(book));
   content.append(grid);
+}
+
+function bookList(visible, filtering) {
+  const list = document.createElement("div");
+  list.className = "book-list";
+  const head = document.createElement("div");
+  head.className = "book-list-head";
+  head.append(document.createElement("span"));
+  for (const column of [
+    ["title", "Title"],
+    ["author", "Author"],
+    ["year", "Year"],
+    ["rating", "Rating"],
+    ["category", "Categories"],
+    ["tag", "Tags"],
+    ["added", "Added"],
+  ]) head.append(bookColumn(column[0], column[1]));
+  const body = document.createElement("div");
+  body.className = "book-list-body";
+  if (visible.length === 0) body.append(emptyState(filtering));
+  else for (const book of visible) body.append(bookRow(book));
+  list.append(head, body);
+  return list;
+}
+
+function bookColumn(key, label) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "book-list-col";
+  button.dataset.sort = key;
+  const current = sortParts(bookSort);
+  const active = current.key === key;
+  button.setAttribute("aria-sort", active ? (current.desc ? "descending" : "ascending") : "none");
+  const text = document.createElement("span");
+  text.textContent = label;
+  button.append(text);
+  if (active) button.append(sortMark(current.desc ? "desc" : "asc"));
+  button.addEventListener("click", () => setBookSort(nextColumnSort(key)));
+  return button;
+}
+
+function listText(value) {
+  const text = value == null ? "" : String(value).trim();
+  return text || "—";
+}
+
+function formatListDate(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+
+function bookRow(book) {
+  const article = document.createElement("article");
+  article.className = "book book-row";
+  const cover = document.createElement("img");
+  cover.className = "book-row-cover";
+  cover.alt = "";
+  cover.src = coverSrc(book.id);
+  const title = document.createElement("div");
+  title.className = "book-row-title";
+  if (BOOK_COLORS.has(book.color)) {
+    const swatch = document.createElement("span");
+    swatch.className = "book-row-color";
+    swatch.style.backgroundColor = book.color;
+    title.append(swatch);
+  }
+  const name = document.createElement("span");
+  name.textContent = book.title;
+  title.append(name);
+  if (book.notesPath && book.notesPath.trim()) title.append(notesMark());
+  const author = document.createElement("div");
+  author.className = "book-row-text";
+  author.textContent = listText(book.authorLabel);
+  const year = document.createElement("div");
+  year.className = "book-row-text";
+  year.textContent = listText(book.year);
+  const rating = document.createElement("div");
+  rating.className = "book-row-text";
+  const score = bookRating(book);
+  rating.textContent = score == null ? "—" : String(score);
+  const categories = document.createElement("div");
+  categories.className = "book-row-text";
+  categories.textContent = listText((book.categories || []).join(", "));
+  const tags = document.createElement("div");
+  tags.className = "book-row-text";
+  tags.textContent = listText((book.tags || []).join(", "));
+  const added = document.createElement("div");
+  added.className = "book-row-text";
+  added.textContent = formatListDate(book.addedAt);
+  article.append(cover, title, author, year, rating, categories, tags, added);
+  bindBook(article, book);
+  return article;
 }
 
 function bookMatches(book, needle) {
@@ -697,10 +859,6 @@ function ratingMark(score) {
 function bookTile(book) {
   const article = document.createElement("article");
   article.className = "book";
-  article.dataset.id = String(book.id);
-  article.setAttribute("aria-selected", book.id === selectedBookId ? "true" : "false");
-  if (book.id === selectedBookId) article.classList.add("selected");
-  article.title = `${book.title}\n${book.authorLabel}`;
   const frame = document.createElement("div");
   frame.className = "cover";
   const image = document.createElement("img");
@@ -722,6 +880,15 @@ function bookTile(book) {
   if (book.notesPath && book.notesPath.trim()) frame.append(notesMark());
   if (score != null) frame.append(ratingMark(score));
   article.append(frame, title);
+  bindBook(article, book);
+  return article;
+}
+
+function bindBook(article, book) {
+  article.dataset.id = String(book.id);
+  article.setAttribute("aria-selected", book.id === selectedBookId ? "true" : "false");
+  if (book.id === selectedBookId) article.classList.add("selected");
+  article.title = `${book.title}\n${book.authorLabel}`;
   article.addEventListener("click", () => selectBook(book.id));
   article.addEventListener("dblclick", () => openBook(book.id));
   article.addEventListener("contextmenu", (event) => {
@@ -1453,6 +1620,9 @@ function bind() {
   const bookSortControl = document.querySelector("#book-sort");
   bookSortControl.value = bookSort;
   bookSortControl.addEventListener("change", () => setBookSort(bookSortControl.value));
+  document.querySelector("#view-shelf").addEventListener("click", () => setBookView("shelf"));
+  document.querySelector("#view-list").addEventListener("click", () => setBookView("list"));
+  applyBookView();
   document.querySelector("#zoom-out").addEventListener("click", () => setZoom(zoomLevel - 1));
   document.querySelector("#zoom-in").addEventListener("click", () => setZoom(zoomLevel + 1));
   document.querySelector("#manage-categories").addEventListener("click", () => openCatalog("category"));

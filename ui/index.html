@@ -52,9 +52,22 @@
           <button id="back" class="text" type="button" hidden>Back</button>
           <h1 id="heading">All books</h1>
           <div class="header-actions">
+            <div class="view-mode" role="group" aria-label="Book view">
+              <button id="view-shelf" type="button" aria-pressed="true">Covers</button>
+              <button id="view-list" type="button" aria-pressed="false">List</button>
+            </div>
             <div class="shelf-sort">
               <select id="book-sort" aria-label="Sort books">
                 <option value="title">Alphabetically</option>
+                <option value="title-desc">Alphabetically (reverse)</option>
+                <option value="author-asc">Author</option>
+                <option value="author-desc">Author (reverse)</option>
+                <option value="year-asc">Year (older first)</option>
+                <option value="year-desc">Year (newer first)</option>
+                <option value="category-asc">Categories</option>
+                <option value="category-desc">Categories (reverse)</option>
+                <option value="tag-asc">Tags</option>
+                <option value="tag-desc">Tags (reverse)</option>
                 <option value="added-desc">Date added (newer first)</option>
                 <option value="added-asc">Date added (older first)</option>
                 <option value="modified-desc">Date modified (newer first)</option>

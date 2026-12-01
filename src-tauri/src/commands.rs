@@ -542,6 +542,15 @@ pub fn remove_book_from_list(state: State<AppState>, list_id: i64, book_id: i64)
 
 const BOOK_SORTS: &[&str] = &[
     "title",
+    "title-desc",
+    "author-asc",
+    "author-desc",
+    "year-asc",
+    "year-desc",
+    "category-asc",
+    "category-desc",
+    "tag-asc",
+    "tag-desc",
     "added-desc",
     "added-asc",
     "modified-desc",
@@ -580,6 +589,8 @@ pub struct AppSettings {
     pub zoom: i32,
     #[serde(default = "default_book_sort")]
     pub book_sort: String,
+    #[serde(default = "default_book_view")]
+    pub book_view: String,
     #[serde(default)]
     pub sidebar: SidebarSections,
 }
@@ -591,6 +602,7 @@ impl Default for AppSettings {
             file_manager: default_file_manager(),
             zoom: default_zoom(),
             book_sort: default_book_sort(),
+            book_view: default_book_view(),
             sidebar: SidebarSections::default(),
         }
     }
@@ -610,6 +622,10 @@ fn default_zoom() -> i32 {
 
 fn default_book_sort() -> String {
     "title".to_string()
+}
+
+fn default_book_view() -> String {
+    "shelf".to_string()
 }
 
 fn default_open() -> bool {
@@ -641,6 +657,8 @@ pub struct ViewSettingsSeed {
     #[serde(default)]
     pub book_sort: Option<String>,
     #[serde(default)]
+    pub book_view: Option<String>,
+    #[serde(default)]
     pub sidebar: Option<SidebarSections>,
 }
 
@@ -649,6 +667,7 @@ pub struct ViewSettingsSeed {
 pub struct ViewSettingsForm {
     pub zoom: i32,
     pub book_sort: String,
+    pub book_view: String,
     pub sidebar: SidebarSections,
 }
 
@@ -760,6 +779,10 @@ fn save_view_settings_to(path: &Path, settings: &ViewSettingsForm) -> Result<(),
         serde_json::json!(canonical_sort(&settings.book_sort)),
     );
     object.insert(
+        "bookView".to_string(),
+        serde_json::json!(canonical_view(&settings.book_view)),
+    );
+    object.insert(
         "sidebar".to_string(),
         serde_json::to_value(&settings.sidebar).map_err(|err| err.to_string())?,
     );
@@ -792,6 +815,15 @@ fn prepare_settings_at(path: &Path, seed: &ViewSettingsSeed) -> Result<AppSettin
             .map(canonical_sort)
             .unwrap_or_else(default_book_sort);
         object.insert("bookSort".to_string(), serde_json::json!(sort));
+        changed = true;
+    }
+    if !object.contains_key("bookView") {
+        let view = seed
+            .book_view
+            .as_deref()
+            .map(canonical_view)
+            .unwrap_or_else(default_book_view);
+        object.insert("bookView".to_string(), serde_json::json!(view));
         changed = true;
     }
     if !object.contains_key("sidebar") {
@@ -866,6 +898,7 @@ fn write_settings_value(path: &Path, value: &serde_json::Value) -> Result<(), St
 fn normalize_settings(mut settings: AppSettings) -> AppSettings {
     settings.zoom = clamp_zoom(settings.zoom);
     settings.book_sort = canonical_sort(&settings.book_sort);
+    settings.book_view = canonical_view(&settings.book_view);
     settings
 }
 
@@ -874,6 +907,14 @@ fn clamp_zoom(zoom: i32) -> i32 {
         zoom
     } else {
         default_zoom()
+    }
+}
+
+fn canonical_view(value: &str) -> String {
+    if value == "list" {
+        "list".to_string()
+    } else {
+        default_book_view()
     }
 }
 
@@ -1231,6 +1272,7 @@ mod tests {
         assert_eq!(missing.file_manager, "/usr/local/bin/dolphin");
         assert_eq!(missing.zoom, 2);
         assert_eq!(missing.book_sort, "title");
+        assert_eq!(missing.book_view, "shelf");
         assert!(missing.sidebar.category && missing.sidebar.tag);
 
         let path = dir.join("settings.json");
@@ -1255,6 +1297,7 @@ mod tests {
         let seed = ViewSettingsSeed {
             zoom: Some(5),
             book_sort: Some("newest".to_string()),
+            book_view: Some("list".to_string()),
             sidebar: Some(SidebarSections {
                 category: false,
                 tag: true,
@@ -1265,6 +1308,7 @@ mod tests {
         assert_eq!(prepared.file_manager, "/usr/local/bin/dolphin");
         assert_eq!(prepared.zoom, 5);
         assert_eq!(prepared.book_sort, "added-desc");
+        assert_eq!(prepared.book_view, "list");
         assert!(!prepared.sidebar.category);
         assert!(prepared.sidebar.tag);
 
@@ -1273,12 +1317,14 @@ mod tests {
             &ViewSettingsSeed {
                 zoom: Some(0),
                 book_sort: Some("title".to_string()),
+                book_view: Some("shelf".to_string()),
                 sidebar: Some(SidebarSections::default()),
             },
         )
         .unwrap();
         assert_eq!(again.zoom, 5);
         assert_eq!(again.book_sort, "added-desc");
+        assert_eq!(again.book_view, "list");
         assert!(!again.sidebar.category);
 
         save_app_settings_to(
@@ -1299,6 +1345,7 @@ mod tests {
             &ViewSettingsForm {
                 zoom: 9,
                 book_sort: "oldest".to_string(),
+                book_view: "nope".to_string(),
                 sidebar: SidebarSections {
                     category: true,
                     tag: false,
@@ -1311,6 +1358,7 @@ mod tests {
         assert_eq!(viewed.file_manager, "dolphin");
         assert_eq!(viewed.zoom, 2);
         assert_eq!(viewed.book_sort, "added-asc");
+        assert_eq!(viewed.book_view, "shelf");
         assert!(viewed.sidebar.category);
         assert!(!viewed.sidebar.tag);
         let _ = std::fs::remove_dir_all(dir);
