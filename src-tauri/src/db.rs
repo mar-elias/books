@@ -11,7 +11,9 @@ pub struct Book {
     pub title: String,
     pub author: String,
     pub year: Option<i32>,
-    pub file_path: String,
+    pub folder_path: String,
+    pub pdf_path: String,
+    pub epub_path: String,
     pub format: String,
     pub cover_path: Option<String>,
     pub categories: Vec<String>,
@@ -31,7 +33,9 @@ pub struct Draft {
     pub title: String,
     pub author: String,
     pub year: Option<i32>,
-    pub file_path: String,
+    pub folder_path: String,
+    pub pdf_path: String,
+    pub epub_path: String,
     pub format: String,
     pub categories: Vec<String>,
     pub tags: Vec<String>,
@@ -157,13 +161,15 @@ impl Library {
         let tx = self.conn.unchecked_transaction()?;
         let stamp = now_utc();
         let insert = tx.execute(
-            "INSERT INTO books (title, author, year, file_path, format, color, notes, notes_path, added_at, modified_at, rating)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            "INSERT INTO books (title, author, year, folder_path, pdf_path, epub_path, format, color, notes, notes_path, added_at, modified_at, rating)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 draft.title,
                 draft.author,
                 draft.year,
-                none_if_empty(&draft.file_path),
+                none_if_empty(&draft.folder_path),
+                none_if_empty(&draft.pdf_path),
+                none_if_empty(&draft.epub_path),
                 none_if_empty(&draft.format),
                 none_if_empty(&draft.color),
                 none_if_empty(&draft.notes),
@@ -192,14 +198,16 @@ impl Library {
         let tx = self.conn.unchecked_transaction()?;
         let updated = tx.execute(
             "UPDATE books
-             SET title = ?1, author = ?2, year = ?3, file_path = ?4, format = ?5, color = ?6, notes = ?7,
-                 notes_path = ?8, modified_at = ?9, rating = ?10
-             WHERE id = ?11",
+             SET title = ?1, author = ?2, year = ?3, folder_path = ?4, pdf_path = ?5, epub_path = ?6,
+                 format = ?7, color = ?8, notes = ?9, notes_path = ?10, modified_at = ?11, rating = ?12
+             WHERE id = ?13",
             params![
                 draft.title,
                 draft.author,
                 draft.year,
-                none_if_empty(&draft.file_path),
+                none_if_empty(&draft.folder_path),
+                none_if_empty(&draft.pdf_path),
+                none_if_empty(&draft.epub_path),
                 none_if_empty(&draft.format),
                 none_if_empty(&draft.color),
                 none_if_empty(&draft.notes),
@@ -246,7 +254,7 @@ impl Library {
 
     pub fn book(&self, id: i64) -> Result<Option<Book>, DbError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, author, year, file_path, format, cover_path, color, notes, added_at, modified_at, rating, notes_path
+            "SELECT id, title, author, year, folder_path, pdf_path, epub_path, format, cover_path, color, notes, added_at, modified_at, rating, notes_path
              FROM books WHERE id = ?1",
         )?;
         let row = stmt
@@ -266,7 +274,7 @@ impl Library {
         let rows = match scope {
             BookScope::All => {
                 stmt = self.conn.prepare(
-                    "SELECT id, title, author, year, file_path, format, cover_path, color, notes, added_at, modified_at, rating, notes_path
+                    "SELECT id, title, author, year, folder_path, pdf_path, epub_path, format, cover_path, color, notes, added_at, modified_at, rating, notes_path
                      FROM books
                      ORDER BY title COLLATE NOCASE, id",
                 )?;
@@ -274,7 +282,7 @@ impl Library {
             }
             BookScope::Author(author) => {
                 stmt = self.conn.prepare(
-                    "SELECT id, title, author, year, file_path, format, cover_path, color, notes, added_at, modified_at, rating, notes_path
+                    "SELECT id, title, author, year, folder_path, pdf_path, epub_path, format, cover_path, color, notes, added_at, modified_at, rating, notes_path
                      FROM books
                      WHERE author = ?1
                      ORDER BY title COLLATE NOCASE, id",
@@ -284,7 +292,7 @@ impl Library {
             }
             BookScope::Category(name) => {
                 stmt = self.conn.prepare(
-                    "SELECT b.id, b.title, b.author, b.year, b.file_path, b.format, b.cover_path, b.color, b.notes, b.added_at, b.modified_at, b.rating, b.notes_path
+                    "SELECT b.id, b.title, b.author, b.year, b.folder_path, b.pdf_path, b.epub_path, b.format, b.cover_path, b.color, b.notes, b.added_at, b.modified_at, b.rating, b.notes_path
                      FROM books b
                      JOIN book_categories bc ON bc.book_id = b.id
                      JOIN categories c ON c.id = bc.category_id
@@ -296,7 +304,7 @@ impl Library {
             }
             BookScope::Tag(name) => {
                 stmt = self.conn.prepare(
-                    "SELECT b.id, b.title, b.author, b.year, b.file_path, b.format, b.cover_path, b.color, b.notes, b.added_at, b.modified_at, b.rating, b.notes_path
+                    "SELECT b.id, b.title, b.author, b.year, b.folder_path, b.pdf_path, b.epub_path, b.format, b.cover_path, b.color, b.notes, b.added_at, b.modified_at, b.rating, b.notes_path
                      FROM books b
                      JOIN book_tags bt ON bt.book_id = b.id
                      JOIN tags t ON t.id = bt.tag_id
@@ -308,7 +316,7 @@ impl Library {
             }
             BookScope::List(list_id) => {
                 stmt = self.conn.prepare(
-                    "SELECT b.id, b.title, b.author, b.year, b.file_path, b.format, b.cover_path, b.color, b.notes, b.added_at, b.modified_at, b.rating, b.notes_path
+                    "SELECT b.id, b.title, b.author, b.year, b.folder_path, b.pdf_path, b.epub_path, b.format, b.cover_path, b.color, b.notes, b.added_at, b.modified_at, b.rating, b.notes_path
                      FROM books b
                      JOIN list_books lb ON lb.book_id = b.id
                      WHERE lb.list_id = ?1
@@ -642,6 +650,9 @@ impl Library {
                  author TEXT NOT NULL DEFAULT '',
                  year INTEGER,
                  file_path TEXT UNIQUE,
+                 folder_path TEXT,
+                 pdf_path TEXT,
+                 epub_path TEXT,
                  format TEXT CHECK (format IS NULL OR format IN ('pdf', 'epub')),
                  cover_path TEXT,
                  color TEXT,
@@ -696,6 +707,78 @@ impl Library {
         self.add_book_dates()?;
         self.add_book_rating()?;
         self.add_catalog_colors()?;
+        self.add_book_locations()?;
+        Ok(())
+    }
+
+    fn add_book_locations(&self) -> Result<(), DbError> {
+        for (column, sql) in [
+            ("folder_path", "ALTER TABLE books ADD COLUMN folder_path TEXT"),
+            ("pdf_path", "ALTER TABLE books ADD COLUMN pdf_path TEXT"),
+            ("epub_path", "ALTER TABLE books ADD COLUMN epub_path TEXT"),
+        ] {
+            if !self.has_column("books", column)? {
+                self.conn.execute(sql, [])?;
+            }
+        }
+        self.conn.execute_batch(
+            "CREATE UNIQUE INDEX IF NOT EXISTS books_pdf_path ON books(pdf_path);
+             CREATE UNIQUE INDEX IF NOT EXISTS books_epub_path ON books(epub_path);",
+        )?;
+        if !self.has_column("books", "file_path")? {
+            return Ok(());
+        }
+        let rows = {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, file_path, format FROM books
+                 WHERE file_path IS NOT NULL AND length(trim(file_path)) > 0",
+            )?;
+            stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+        };
+        for (id, file_path, format) in rows {
+            let path = Path::new(&file_path);
+            let extension = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let kind = if format == "pdf" || format == "epub" {
+                format.as_str()
+            } else if extension == "pdf" || extension == "epub" {
+                extension.as_str()
+            } else {
+                ""
+            };
+            if kind == "pdf" {
+                self.conn.execute(
+                    "UPDATE books SET pdf_path = ?1 WHERE id = ?2 AND pdf_path IS NULL",
+                    params![file_path, id],
+                )?;
+            } else if kind == "epub" {
+                self.conn.execute(
+                    "UPDATE books SET epub_path = ?1 WHERE id = ?2 AND epub_path IS NULL",
+                    params![file_path, id],
+                )?;
+            }
+            if let Some(folder) = path.parent().map(|folder| folder.to_string_lossy().into_owned())
+            {
+                if !folder.is_empty() {
+                    self.conn.execute(
+                        "UPDATE books SET folder_path = ?1 WHERE id = ?2 AND folder_path IS NULL",
+                        params![folder, id],
+                    )?;
+                }
+            }
+            self.conn
+                .execute("UPDATE books SET file_path = NULL WHERE id = ?1", params![id])?;
+        }
         Ok(())
     }
 
@@ -985,18 +1068,20 @@ fn map_book_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Book> {
         title: row.get(1)?,
         author: row.get(2)?,
         year: row.get(3)?,
-        file_path: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
-        format: row.get::<_, Option<String>>(5)?.unwrap_or_default(),
-        cover_path: row.get(6)?,
+        folder_path: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+        pdf_path: row.get::<_, Option<String>>(5)?.unwrap_or_default(),
+        epub_path: row.get::<_, Option<String>>(6)?.unwrap_or_default(),
+        format: row.get::<_, Option<String>>(7)?.unwrap_or_default(),
+        cover_path: row.get(8)?,
         categories: Vec::new(),
         tags: Vec::new(),
         list_ids: Vec::new(),
-        color: row.get::<_, Option<String>>(7)?.unwrap_or_default(),
-        notes: row.get::<_, Option<String>>(8)?.unwrap_or_default(),
-        added_at: row.get(9)?,
-        modified_at: row.get(10)?,
-        rating: row.get(11)?,
-        notes_path: row.get::<_, Option<String>>(12)?.unwrap_or_default(),
+        color: row.get::<_, Option<String>>(9)?.unwrap_or_default(),
+        notes: row.get::<_, Option<String>>(10)?.unwrap_or_default(),
+        added_at: row.get(11)?,
+        modified_at: row.get(12)?,
+        rating: row.get(13)?,
+        notes_path: row.get::<_, Option<String>>(14)?.unwrap_or_default(),
     })
 }
 
@@ -1102,7 +1187,9 @@ mod tests {
             title: title.to_string(),
             author: author.to_string(),
             year: Some(2020),
-            file_path: path.to_string(),
+            folder_path: String::new(),
+            pdf_path: String::new(),
+            epub_path: path.to_string(),
             format: "epub".to_string(),
             categories: vec!["Fiction".to_string()],
             tags: vec!["reread".to_string()],
@@ -1214,9 +1301,11 @@ mod tests {
         let (library, dir) = temp_library();
         let first = library.add_book(&pathless("Notes")).unwrap();
         let second = library.add_book(&pathless("More notes")).unwrap();
-        assert_eq!(first.file_path, "");
+        assert_eq!(first.folder_path, "");
+        assert_eq!(first.pdf_path, "");
+        assert_eq!(first.epub_path, "");
         assert_eq!(first.format, "");
-        assert_eq!(second.file_path, "");
+        assert_eq!(second.epub_path, "");
         let books = library.books(&BookScope::All).unwrap();
         assert_eq!(books.len(), 2);
         let _ = fs::remove_dir_all(dir);
@@ -1253,7 +1342,9 @@ mod tests {
         let books = library.books(&BookScope::All).unwrap();
         assert_eq!(books.len(), 1);
         assert_eq!(books[0].title, "Dune");
-        assert_eq!(books[0].file_path, "/books/dune.epub");
+        assert_eq!(books[0].epub_path, "/books/dune.epub");
+        assert_eq!(books[0].pdf_path, "");
+        assert_eq!(books[0].folder_path, "/books");
         assert!(books[0].added_at.is_none());
         assert!(books[0].modified_at.is_none());
         library.add_book(&pathless("Notes")).unwrap();
@@ -1659,7 +1750,9 @@ mod tests {
             title: "Dune".to_string(),
             author: "Frank Herbert".to_string(),
             year: Some(1965),
-            file_path: "/books/dune.epub".to_string(),
+            folder_path: "/books".to_string(),
+            pdf_path: "/books/dune.pdf".to_string(),
+            epub_path: "/books/dune.epub".to_string(),
             format: "epub".to_string(),
             cover_path: None,
             categories: vec!["Fiction".to_string()],
@@ -1673,12 +1766,15 @@ mod tests {
             rating: Some(4),
         };
         let json = serde_json::to_value(&book).unwrap();
-        assert_eq!(json["filePath"], "/books/dune.epub");
+        assert_eq!(json["folderPath"], "/books");
+        assert_eq!(json["pdfPath"], "/books/dune.pdf");
+        assert_eq!(json["epubPath"], "/books/dune.epub");
         assert_eq!(json["addedAt"], "2026-11-16T12:00:00.000Z");
         assert_eq!(json["modifiedAt"], "2026-11-16T12:04:00.000Z");
         assert_eq!(json["rating"], 4);
         assert_eq!(json["notesPath"], "/notes/dune.txt");
         assert!(json.get("file_path").is_none());
+        assert!(json.get("folder_path").is_none());
     }
 
     #[test]

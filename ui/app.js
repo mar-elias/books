@@ -11,7 +11,6 @@ let coverVersion = 0;
 let toastTimer = 0;
 let editingId = null;
 let editingTitle = "";
-let editingFilePath = "";
 let editingListIds = [];
 let selectedBookId = null;
 const authorSort = {
@@ -1069,12 +1068,15 @@ function editBook(book) {
 function openBookDialog(book) {
   editingId = book ? book.id : null;
   editingTitle = book ? book.title : "";
-  editingFilePath = book && book.filePath ? book.filePath : "";
   editingListIds = book && book.listIds ? book.listIds.map(Number) : [];
   document.querySelector("#book-dialog-title").textContent = book ? "Edit book" : "Add book";
   document.querySelector("#book-delete").hidden = !book;
-  document.querySelector("#field-file").value = "";
-  document.querySelector("#field-file").placeholder = "Can be left empty, otherwise must be a valid path";
+  document.querySelector("#field-folder").value = book && book.folderPath ? book.folderPath : "";
+  document.querySelector("#field-folder").placeholder = "Can be left empty, otherwise must be a folder";
+  document.querySelector("#field-pdf").value = book && book.pdfPath ? book.pdfPath : "";
+  document.querySelector("#field-pdf").placeholder = "Can be left empty, otherwise must be a PDF file";
+  document.querySelector("#field-epub").value = book && book.epubPath ? book.epubPath : "";
+  document.querySelector("#field-epub").placeholder = "Can be left empty, otherwise must be an EPUB file";
   document.querySelector("#field-cover").value = "";
   document.querySelector("#field-cover").placeholder = "Leave empty to use the first page";
   document.querySelector("#field-notes-path").value = book && book.notesPath ? book.notesPath : "";
@@ -1154,12 +1156,13 @@ async function saveBook(event) {
   const save = document.querySelector("#book-save");
   const status = document.querySelector("#book-status");
   save.disabled = true;
-  const filePath = document.querySelector("#field-file").value;
   const draft = {
     title: document.querySelector("#field-title").value,
     author: document.querySelector("#field-author").value,
     year: document.querySelector("#field-year").value,
-    filePath: filePath.trim() ? filePath : editingFilePath,
+    folderPath: document.querySelector("#field-folder").value,
+    pdfPath: document.querySelector("#field-pdf").value,
+    epubPath: document.querySelector("#field-epub").value,
     coverPath: document.querySelector("#field-cover").value,
     notesPath: document.querySelector("#field-notes-path").value,
     categories: chosenValues(document.querySelector("#category-picker")).join(", "),

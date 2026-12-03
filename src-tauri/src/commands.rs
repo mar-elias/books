@@ -29,7 +29,9 @@ pub struct BookForm {
     pub title: String,
     pub author: String,
     pub year: String,
-    pub file_path: String,
+    pub folder_path: String,
+    pub pdf_path: String,
+    pub epub_path: String,
     pub cover_path: String,
     pub categories: String,
     pub tags: String,
@@ -81,32 +83,32 @@ fn parse_year(value: &str) -> Result<Option<i32>, String> {
 
 pub fn form_to_draft(form: BookForm, keep_cover: Option<Vec<u8>>) -> Result<Draft, String> {
     let year = parse_year(&form.year)?;
-    let file_text = form.file_path.trim();
-    let (file_path, format) = if file_text.is_empty() {
-        (String::new(), String::new())
+    let folder_path = existing_folder(&form.folder_path)?;
+    let pdf_path = existing_book_file(
+        &form.pdf_path,
+        BookFormat::Pdf,
+        "PDF book path should be a PDF file.",
+        "That PDF file is missing.",
+    )?;
+    let epub_path = existing_book_file(
+        &form.epub_path,
+        BookFormat::Epub,
+        "EPUB book path should be an EPUB file.",
+        "That EPUB file is missing.",
+    )?;
+    let format = if !pdf_path.is_empty() {
+        BookFormat::Pdf.as_str().to_string()
+    } else if !epub_path.is_empty() {
+        BookFormat::Epub.as_str().to_string()
     } else {
-        let path = PathBuf::from(file_text);
-        let Some(format) = BookFormat::from_path(&path) else {
-            return Err("Book path should be a PDF or EPUB file.".to_string());
-        };
-        if !path.is_file() {
-            return Err("That book file is missing.".to_string());
-        }
-        (
-            path.to_string_lossy().into_owned(),
-            format.as_str().to_string(),
-        )
+        String::new()
     };
     let title = {
         let text = form.title.trim();
         if !text.is_empty() {
             text.to_string()
-        } else if let Some(stem) = Path::new(&file_path)
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .filter(|stem| !stem.is_empty())
-        {
-            stem.to_string()
+        } else if let Some(stem) = file_stem(&pdf_path).or_else(|| file_stem(&epub_path)) {
+            stem
         } else {
             "Untitled".to_string()
         }
@@ -116,12 +118,21 @@ pub fn form_to_draft(form: BookForm, keep_cover: Option<Vec<u8>>) -> Result<Draf
     let notes = form.notes.trim().to_string();
     let notes_path = notes_file(&form.notes_path)?;
     let rating = parse_rating(&form.rating)?;
-    let cover = cover_bytes(&form.cover_path, &file_path, &title, &author, keep_cover)?;
+    let cover = cover_bytes(
+        &form.cover_path,
+        &pdf_path,
+        &epub_path,
+        &title,
+        &author,
+        keep_cover,
+    )?;
     Ok(Draft {
         title,
         author,
         year,
-        file_path,
+        folder_path,
+        pdf_path,
+        epub_path,
         format,
         categories: db::split_names(&form.categories),
         tags: db::split_names(&form.tags),
@@ -131,6 +142,49 @@ pub fn form_to_draft(form: BookForm, keep_cover: Option<Vec<u8>>) -> Result<Draf
         notes_path,
         rating,
     })
+}
+
+fn file_stem(path: &str) -> Option<String> {
+    Path::new(path)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .map(str::to_string)
+}
+
+fn existing_folder(value: &str) -> Result<String, String> {
+    let text = value.trim();
+    if text.is_empty() {
+        return Ok(String::new());
+    }
+    let path = PathBuf::from(text);
+    if path.is_dir() {
+        Ok(path.to_string_lossy().into_owned())
+    } else if path.exists() {
+        Err("Book folder path should be a folder.".to_string())
+    } else {
+        Err("That folder is missing.".to_string())
+    }
+}
+
+fn existing_book_file(
+    value: &str,
+    format: BookFormat,
+    wrong: &str,
+    missing: &str,
+) -> Result<String, String> {
+    let text = value.trim();
+    if text.is_empty() {
+        return Ok(String::new());
+    }
+    let path = PathBuf::from(text);
+    if BookFormat::from_path(&path) != Some(format) {
+        return Err(wrong.to_string());
+    }
+    if !path.is_file() {
+        return Err(missing.to_string());
+    }
+    Ok(path.to_string_lossy().into_owned())
 }
 
 fn notes_file(value: &str) -> Result<String, String> {
@@ -187,7 +241,8 @@ fn parse_color(value: &str) -> Result<String, String> {
 
 fn cover_bytes(
     cover_path: &str,
-    file_path: &str,
+    pdf_path: &str,
+    epub_path: &str,
     title: &str,
     author: &str,
     keep_cover: Option<Vec<u8>>,
@@ -202,12 +257,22 @@ fn cover_bytes(
     if let Some(bytes) = keep_cover.filter(|bytes| bytes.starts_with(b"\x89PNG")) {
         return Ok(bytes);
     }
-    if !file_path.is_empty() {
-        return metadata::extract(Path::new(file_path))
-            .map(|extracted| extracted.cover_png)
-            .map_err(|_| "Could not read a cover from that book.".to_string());
+    if let Some(bytes) = cover_from_book(pdf_path).or_else(|| cover_from_book(epub_path)) {
+        return Ok(bytes);
     }
-    metadata::title_card_png(title, author).map_err(|err| err.to_string())
+    if pdf_path.is_empty() && epub_path.is_empty() {
+        return metadata::title_card_png(title, author).map_err(|err| err.to_string());
+    }
+    Err("Could not read a cover from that book.".to_string())
+}
+
+fn cover_from_book(path: &str) -> Option<Vec<u8>> {
+    if path.is_empty() {
+        return None;
+    }
+    metadata::extract(Path::new(path))
+        .ok()
+        .map(|extracted| extracted.cover_png)
 }
 
 #[derive(Debug, Serialize)]
@@ -700,8 +765,8 @@ pub fn save_view_settings(settings: ViewSettingsForm) -> Result<(), String> {
 
 #[tauri::command]
 pub fn open_book(state: State<AppState>, id: i64) -> Result<(), String> {
-    let file = book_file(&state, id)?;
-    if !file.exists() {
+    let file = book_pdf(&state, id)?;
+    if !file.is_file() {
         return Err("That file is missing".to_string());
     }
     let settings = load_settings()?;
@@ -710,27 +775,38 @@ pub fn open_book(state: State<AppState>, id: i64) -> Result<(), String> {
 
 #[tauri::command]
 pub fn open_book_folder(state: State<AppState>, id: i64) -> Result<(), String> {
-    let file = book_file(&state, id)?;
-    let Some(folder) = file.parent().filter(|folder| !folder.as_os_str().is_empty()) else {
-        return Err("That book has no folder.".to_string());
-    };
-    if !folder.exists() {
+    let folder = book_folder(&state, id)?;
+    if !folder.is_dir() {
         return Err("That folder is missing.".to_string());
     }
     let settings = load_settings()?;
-    spawn_command(&settings.file_manager, folder)
+    spawn_command(&settings.file_manager, &folder)
 }
 
-fn book_file(state: &AppState, id: i64) -> Result<PathBuf, String> {
+fn book_pdf(state: &AppState, id: i64) -> Result<PathBuf, String> {
     let path = with_library(state, |library| {
         library
             .book(id)
             .map_err(|err| err.to_string())?
-            .map(|book| book.file_path)
+            .map(|book| book.pdf_path)
             .ok_or_else(|| "That book is no longer in the library".to_string())
     })?;
     if path.trim().is_empty() {
-        return Err("That book has no file.".to_string());
+        return Err("That book has no PDF.".to_string());
+    }
+    Ok(PathBuf::from(path))
+}
+
+fn book_folder(state: &AppState, id: i64) -> Result<PathBuf, String> {
+    let path = with_library(state, |library| {
+        library
+            .book(id)
+            .map_err(|err| err.to_string())?
+            .map(|book| book.folder_path)
+            .ok_or_else(|| "That book is no longer in the library".to_string())
+    })?;
+    if path.trim().is_empty() {
+        return Err("That book has no folder.".to_string());
     }
     Ok(PathBuf::from(path))
 }
@@ -1037,7 +1113,9 @@ mod tests {
             title: title.to_string(),
             author: "Ada".to_string(),
             year: year.to_string(),
-            file_path: path.to_string(),
+            folder_path: String::new(),
+            pdf_path: path.to_string(),
+            epub_path: String::new(),
             cover_path: cover.to_string(),
             categories: " Fiction, fiction ,History".to_string(),
             tags: "unread".to_string(),
@@ -1072,15 +1150,14 @@ mod tests {
         let cover = dir.join("cover.png");
         std::fs::write(&book, b"epub").unwrap();
         std::fs::write(&cover, sample_png()).unwrap();
-        let draft = form_to_draft(
-            form("  ", "", &book.to_string_lossy(), &cover.to_string_lossy()),
-            None,
-        )
-        .unwrap();
+        let mut item = form("  ", "", "", &cover.to_string_lossy());
+        item.epub_path = book.to_string_lossy().into_owned();
+        let draft = form_to_draft(item, None).unwrap();
         assert_eq!(draft.title, "kindred");
         assert_eq!(draft.author, "Ada");
         assert_eq!(draft.year, None);
         assert_eq!(draft.format, "epub");
+        assert_eq!(draft.epub_path, book.to_string_lossy());
         assert_eq!(draft.categories, vec!["Fiction", "History"]);
         assert_eq!(draft.tags, vec!["unread"]);
         assert!(draft.cover_png.starts_with(b"\x89PNG"));
@@ -1097,23 +1174,27 @@ mod tests {
     #[test]
     fn rejects_unsupported_files_and_bad_covers() {
         let missing = form_to_draft(form("Notes", "", "/books/notes.txt", ""), None).unwrap_err();
-        assert_eq!(missing, "Book path should be a PDF or EPUB file.");
-        let absent =
-            form_to_draft(form("Kindred", "", "/books/kindred.epub", ""), None).unwrap_err();
-        assert_eq!(absent, "That book file is missing.");
+        assert_eq!(missing, "PDF book path should be a PDF file.");
+        let absent = form_to_draft(form("Kindred", "", "/books/kindred.pdf", ""), None).unwrap_err();
+        assert_eq!(absent, "That PDF file is missing.");
+        let mut epub = form("Kindred", "", "", "");
+        epub.epub_path = "/books/notes.txt".to_string();
+        assert_eq!(
+            form_to_draft(epub, None).unwrap_err(),
+            "EPUB book path should be an EPUB file."
+        );
+        let mut folder = form("Kindred", "", "", "");
+        folder.folder_path = "/no/such/books".to_string();
+        assert_eq!(
+            form_to_draft(folder, None).unwrap_err(),
+            "That folder is missing."
+        );
         let dir = temp_dir();
         let book = dir.join("kindred.epub");
         std::fs::write(&book, b"epub").unwrap();
-        let cover = form_to_draft(
-            form(
-                "Kindred",
-                "",
-                &book.to_string_lossy(),
-                &dir.join("missing.png").to_string_lossy(),
-            ),
-            None,
-        )
-        .unwrap_err();
+        let mut item = form("Kindred", "", "", &dir.join("missing.png").to_string_lossy());
+        item.epub_path = book.to_string_lossy().into_owned();
+        let cover = form_to_draft(item, None).unwrap_err();
         assert_eq!(cover, "Could not read that cover.");
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1122,12 +1203,14 @@ mod tests {
     fn entry_without_paths_uses_a_title_card() {
         let draft = form_to_draft(form("Notes", "", "", ""), None).unwrap();
         assert_eq!(draft.title, "Notes");
-        assert_eq!(draft.file_path, "");
+        assert_eq!(draft.folder_path, "");
+        assert_eq!(draft.pdf_path, "");
+        assert_eq!(draft.epub_path, "");
         assert_eq!(draft.format, "");
         assert!(draft.cover_png.starts_with(b"\x89PNG"));
         let untitled = form_to_draft(form("  ", "", "  ", "  "), None).unwrap();
         assert_eq!(untitled.title, "Untitled");
-        assert_eq!(untitled.file_path, "");
+        assert_eq!(untitled.pdf_path, "");
     }
 
     #[test]
