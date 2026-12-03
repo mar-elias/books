@@ -722,12 +722,23 @@ impl Library {
             }
         }
         self.conn.execute_batch(
-            "CREATE UNIQUE INDEX IF NOT EXISTS books_pdf_path ON books(pdf_path);
-             CREATE UNIQUE INDEX IF NOT EXISTS books_epub_path ON books(epub_path);",
+            "DROP INDEX IF EXISTS books_pdf_path;
+             DROP INDEX IF EXISTS books_epub_path;",
         )?;
-        if !self.has_column("books", "file_path")? {
-            return Ok(());
+        if self.has_column("books", "file_path")? {
+            self.copy_file_paths()?;
         }
+        self.relativize_book_paths()?;
+        self.conn.execute_batch(
+            "CREATE UNIQUE INDEX IF NOT EXISTS books_folder_pdf
+                 ON books(IFNULL(folder_path, ''), pdf_path) WHERE pdf_path IS NOT NULL;
+             CREATE UNIQUE INDEX IF NOT EXISTS books_folder_epub
+                 ON books(IFNULL(folder_path, ''), epub_path) WHERE epub_path IS NOT NULL;",
+        )?;
+        Ok(())
+    }
+
+    fn copy_file_paths(&self) -> Result<(), DbError> {
         let rows = {
             let mut stmt = self.conn.prepare(
                 "SELECT id, file_path, format FROM books
@@ -778,6 +789,41 @@ impl Library {
             }
             self.conn
                 .execute("UPDATE books SET file_path = NULL WHERE id = ?1", params![id])?;
+        }
+        Ok(())
+    }
+
+    fn relativize_book_paths(&self) -> Result<(), DbError> {
+        let rows = {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, folder_path, pdf_path, epub_path, notes_path FROM books",
+            )?;
+            stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+        };
+        for (id, folder, pdf, epub, notes) in rows {
+            let pdf = path_inside_folder(&folder, &pdf);
+            let epub = path_inside_folder(&folder, &epub);
+            let notes = path_inside_folder(&folder, &notes);
+            if pdf.is_none() && epub.is_none() && notes.is_none() {
+                continue;
+            }
+            self.conn.execute(
+                "UPDATE books
+                 SET pdf_path = COALESCE(?1, pdf_path),
+                     epub_path = COALESCE(?2, epub_path),
+                     notes_path = COALESCE(?3, notes_path)
+                 WHERE id = ?4",
+                params![pdf, epub, notes, id],
+            )?;
         }
         Ok(())
     }
@@ -1062,6 +1108,20 @@ fn none_if_empty(value: &str) -> Option<&str> {
     if value.is_empty() { None } else { Some(value) }
 }
 
+fn path_inside_folder(folder: &str, path: &str) -> Option<String> {
+    if folder.is_empty() || path.is_empty() {
+        return None;
+    }
+    let path = Path::new(path);
+    if !path.is_absolute() {
+        return None;
+    }
+    path.strip_prefix(folder)
+        .ok()
+        .map(|relative| relative.to_string_lossy().into_owned())
+        .filter(|relative| !relative.is_empty())
+}
+
 fn map_book_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Book> {
     Ok(Book {
         id: row.get(0)?,
@@ -1342,7 +1402,7 @@ mod tests {
         let books = library.books(&BookScope::All).unwrap();
         assert_eq!(books.len(), 1);
         assert_eq!(books[0].title, "Dune");
-        assert_eq!(books[0].epub_path, "/books/dune.epub");
+        assert_eq!(books[0].epub_path, "dune.epub");
         assert_eq!(books[0].pdf_path, "");
         assert_eq!(books[0].folder_path, "/books");
         assert!(books[0].added_at.is_none());

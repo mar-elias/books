@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
@@ -84,15 +84,19 @@ fn parse_year(value: &str) -> Result<Option<i32>, String> {
 pub fn form_to_draft(form: BookForm, keep_cover: Option<Vec<u8>>) -> Result<Draft, String> {
     let year = parse_year(&form.year)?;
     let folder_path = existing_folder(&form.folder_path)?;
-    let pdf_path = existing_book_file(
+    let (pdf_path, pdf_file) = existing_book_file(
+        &folder_path,
         &form.pdf_path,
         BookFormat::Pdf,
+        "PDF book path",
         "PDF book path should be a PDF file.",
         "That PDF file is missing.",
     )?;
-    let epub_path = existing_book_file(
+    let (epub_path, epub_file) = existing_book_file(
+        &folder_path,
         &form.epub_path,
         BookFormat::Epub,
+        "EPUB book path",
         "EPUB book path should be an EPUB file.",
         "That EPUB file is missing.",
     )?;
@@ -116,12 +120,13 @@ pub fn form_to_draft(form: BookForm, keep_cover: Option<Vec<u8>>) -> Result<Draf
     let author = form.author.trim().to_string();
     let color = parse_color(&form.color)?;
     let notes = form.notes.trim().to_string();
-    let notes_path = notes_file(&form.notes_path)?;
+    let notes_path = notes_file(&folder_path, &form.notes_path)?;
     let rating = parse_rating(&form.rating)?;
+    let (_, cover_file) = relative_file(&folder_path, &form.cover_path, "Cover path")?;
     let cover = cover_bytes(
-        &form.cover_path,
-        &pdf_path,
-        &epub_path,
+        cover_file.as_deref(),
+        pdf_file.as_deref(),
+        epub_file.as_deref(),
         &title,
         &author,
         keep_cover,
@@ -168,36 +173,72 @@ fn existing_folder(value: &str) -> Result<String, String> {
 }
 
 fn existing_book_file(
+    folder: &str,
     value: &str,
     format: BookFormat,
+    label: &str,
     wrong: &str,
     missing: &str,
-) -> Result<String, String> {
+) -> Result<(String, Option<PathBuf>), String> {
     let text = value.trim();
     if text.is_empty() {
-        return Ok(String::new());
+        return Ok((String::new(), None));
     }
-    let path = PathBuf::from(text);
-    if BookFormat::from_path(&path) != Some(format) {
+    if BookFormat::from_path(Path::new(text)) != Some(format) {
         return Err(wrong.to_string());
     }
-    if !path.is_file() {
+    let (relative, full) = relative_file(folder, text, label)?;
+    let Some(full) = full else {
+        return Ok((String::new(), None));
+    };
+    if !full.is_file() {
         return Err(missing.to_string());
     }
-    Ok(path.to_string_lossy().into_owned())
+    Ok((relative, Some(full)))
 }
 
-fn notes_file(value: &str) -> Result<String, String> {
+fn notes_file(folder: &str, value: &str) -> Result<String, String> {
+    let (relative, full) = relative_file(folder, value, "Notes path")?;
+    if let Some(full) = full {
+        if !full.is_file() {
+            return Err("That notes file is missing.".to_string());
+        }
+    }
+    Ok(relative)
+}
+
+fn relative_file(folder: &str, value: &str, label: &str) -> Result<(String, Option<PathBuf>), String> {
     let text = value.trim();
     if text.is_empty() {
-        return Ok(String::new());
+        return Ok((String::new(), None));
     }
-    let path = PathBuf::from(text);
-    if path.is_file() {
-        Ok(path.to_string_lossy().into_owned())
+    let folder = folder.trim();
+    if folder.is_empty() {
+        return Err(format!("Set a book folder before the {label}."));
+    }
+    let input = Path::new(text);
+    let relative = if input.is_absolute() {
+        input.strip_prefix(folder).map_err(|_| {
+            format!("{label} should be relative to the book folder.")
+        })?
     } else {
-        Err("That notes file is missing.".to_string())
+        input
+    };
+    if relative.components().any(|component| {
+        matches!(component, Component::ParentDir | Component::RootDir)
+    }) {
+        return Err(format!("{label} should stay inside the book folder."));
     }
+    let stored: PathBuf = relative
+        .components()
+        .filter(|component| !matches!(component, Component::CurDir))
+        .collect();
+    if stored.as_os_str().is_empty() {
+        return Err(format!("{label} should be relative to the book folder."));
+    }
+    let relative = stored.to_string_lossy().into_owned();
+    let full = PathBuf::from(folder).join(stored);
+    Ok((relative, Some(full)))
 }
 
 fn parse_rating(value: &str) -> Result<Option<i32>, String> {
@@ -240,17 +281,15 @@ fn parse_color(value: &str) -> Result<String, String> {
 }
 
 fn cover_bytes(
-    cover_path: &str,
-    pdf_path: &str,
-    epub_path: &str,
+    cover_path: Option<&Path>,
+    pdf_path: Option<&Path>,
+    epub_path: Option<&Path>,
     title: &str,
     author: &str,
     keep_cover: Option<Vec<u8>>,
 ) -> Result<Vec<u8>, String> {
-    let cover_path = cover_path.trim();
-    if !cover_path.is_empty() {
-        let bytes =
-            std::fs::read(cover_path).map_err(|_| "Could not read that cover.".to_string())?;
+    if let Some(cover_path) = cover_path {
+        let bytes = std::fs::read(cover_path).map_err(|_| "Could not read that cover.".to_string())?;
         return metadata::png_from_bytes(&bytes)
             .map_err(|_| "Could not read that cover.".to_string());
     }
@@ -260,17 +299,14 @@ fn cover_bytes(
     if let Some(bytes) = cover_from_book(pdf_path).or_else(|| cover_from_book(epub_path)) {
         return Ok(bytes);
     }
-    if pdf_path.is_empty() && epub_path.is_empty() {
+    if pdf_path.is_none() && epub_path.is_none() {
         return metadata::title_card_png(title, author).map_err(|err| err.to_string());
     }
     Err("Could not read a cover from that book.".to_string())
 }
 
-fn cover_from_book(path: &str) -> Option<Vec<u8>> {
-    if path.is_empty() {
-        return None;
-    }
-    metadata::extract(Path::new(path))
+fn cover_from_book(path: Option<&Path>) -> Option<Vec<u8>> {
+    metadata::extract(path?)
         .ok()
         .map(|extracted| extracted.cover_png)
 }
@@ -784,17 +820,25 @@ pub fn open_book_folder(state: State<AppState>, id: i64) -> Result<(), String> {
 }
 
 fn book_pdf(state: &AppState, id: i64) -> Result<PathBuf, String> {
-    let path = with_library(state, |library| {
+    let book = with_library(state, |library| {
         library
             .book(id)
             .map_err(|err| err.to_string())?
-            .map(|book| book.pdf_path)
             .ok_or_else(|| "That book is no longer in the library".to_string())
     })?;
-    if path.trim().is_empty() {
+    if book.pdf_path.trim().is_empty() {
         return Err("That book has no PDF.".to_string());
     }
-    Ok(PathBuf::from(path))
+    Ok(stored_file(&book.folder_path, &book.pdf_path))
+}
+
+fn stored_file(folder: &str, path: &str) -> PathBuf {
+    let path = PathBuf::from(path.trim());
+    if path.is_absolute() || folder.trim().is_empty() {
+        path
+    } else {
+        PathBuf::from(folder.trim()).join(path)
+    }
 }
 
 fn book_folder(state: &AppState, id: i64) -> Result<PathBuf, String> {
@@ -1150,14 +1194,16 @@ mod tests {
         let cover = dir.join("cover.png");
         std::fs::write(&book, b"epub").unwrap();
         std::fs::write(&cover, sample_png()).unwrap();
-        let mut item = form("  ", "", "", &cover.to_string_lossy());
+        let mut item = form("  ", "", "", "cover.png");
+        item.folder_path = dir.to_string_lossy().into_owned();
         item.epub_path = book.to_string_lossy().into_owned();
         let draft = form_to_draft(item, None).unwrap();
         assert_eq!(draft.title, "kindred");
         assert_eq!(draft.author, "Ada");
         assert_eq!(draft.year, None);
         assert_eq!(draft.format, "epub");
-        assert_eq!(draft.epub_path, book.to_string_lossy());
+        assert_eq!(draft.folder_path, dir.to_string_lossy());
+        assert_eq!(draft.epub_path, "kindred.epub");
         assert_eq!(draft.categories, vec!["Fiction", "History"]);
         assert_eq!(draft.tags, vec!["unread"]);
         assert!(draft.cover_png.starts_with(b"\x89PNG"));
@@ -1175,8 +1221,8 @@ mod tests {
     fn rejects_unsupported_files_and_bad_covers() {
         let missing = form_to_draft(form("Notes", "", "/books/notes.txt", ""), None).unwrap_err();
         assert_eq!(missing, "PDF book path should be a PDF file.");
-        let absent = form_to_draft(form("Kindred", "", "/books/kindred.pdf", ""), None).unwrap_err();
-        assert_eq!(absent, "That PDF file is missing.");
+        let absent = form_to_draft(form("Kindred", "", "kindred.pdf", ""), None).unwrap_err();
+        assert_eq!(absent, "Set a book folder before the PDF book path.");
         let mut epub = form("Kindred", "", "", "");
         epub.epub_path = "/books/notes.txt".to_string();
         assert_eq!(
@@ -1192,8 +1238,9 @@ mod tests {
         let dir = temp_dir();
         let book = dir.join("kindred.epub");
         std::fs::write(&book, b"epub").unwrap();
-        let mut item = form("Kindred", "", "", &dir.join("missing.png").to_string_lossy());
-        item.epub_path = book.to_string_lossy().into_owned();
+        let mut item = form("Kindred", "", "", "missing.png");
+        item.folder_path = dir.to_string_lossy().into_owned();
+        item.epub_path = "kindred.epub".to_string();
         let cover = form_to_draft(item, None).unwrap_err();
         assert_eq!(cover, "Could not read that cover.");
         let _ = std::fs::remove_dir_all(dir);
@@ -1223,17 +1270,22 @@ mod tests {
         missing.notes_path = "/no/such/notes.txt".to_string();
         assert_eq!(
             form_to_draft(missing, None).unwrap_err(),
-            "That notes file is missing."
+            "Set a book folder before the Notes path."
         );
 
         let dir = temp_dir();
         let notes = dir.join("comments.txt");
         std::fs::write(&notes, b"hello").unwrap();
         let mut item = form("Notes", "", "", "");
+        item.folder_path = format!("  {}  ", dir.display());
         item.notes_path = format!("  {}  ", notes.display());
+        assert_eq!(form_to_draft(item, None).unwrap().notes_path, "comments.txt");
+        let mut outside = form("Notes", "", "", "");
+        outside.folder_path = dir.to_string_lossy().into_owned();
+        outside.notes_path = "/no/such/notes.txt".to_string();
         assert_eq!(
-            form_to_draft(item, None).unwrap().notes_path,
-            notes.to_string_lossy()
+            form_to_draft(outside, None).unwrap_err(),
+            "Notes path should be relative to the book folder."
         );
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1266,15 +1318,16 @@ mod tests {
         let dir = temp_dir();
         let book = dir.join("hello.pdf");
         std::fs::write(&book, minimal_pdf()).unwrap();
-        let draft = form_to_draft(form("", "", &book.to_string_lossy(), ""), None).unwrap();
+        let mut item = form("", "", "hello.pdf", "");
+        item.folder_path = dir.to_string_lossy().into_owned();
+        let draft = form_to_draft(item, None).unwrap();
         assert_eq!(draft.title, "hello");
         assert_eq!(draft.format, "pdf");
+        assert_eq!(draft.pdf_path, "hello.pdf");
         assert!(draft.cover_png.starts_with(b"\x89PNG"));
-        let kept = form_to_draft(
-            form("Hello", "", &book.to_string_lossy(), ""),
-            Some(sample_png()),
-        )
-        .unwrap();
+        let mut kept_form = form("Hello", "", "hello.pdf", "");
+        kept_form.folder_path = dir.to_string_lossy().into_owned();
+        let kept = form_to_draft(kept_form, Some(sample_png())).unwrap();
         assert_eq!(kept.cover_png, sample_png());
         let _ = std::fs::remove_dir_all(dir);
     }

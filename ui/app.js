@@ -1074,13 +1074,13 @@ function openBookDialog(book) {
   document.querySelector("#field-folder").value = book && book.folderPath ? book.folderPath : "";
   document.querySelector("#field-folder").placeholder = "Can be left empty, otherwise must be a folder";
   document.querySelector("#field-pdf").value = book && book.pdfPath ? book.pdfPath : "";
-  document.querySelector("#field-pdf").placeholder = "Can be left empty, otherwise must be a PDF file";
+  document.querySelector("#field-pdf").placeholder = "Relative to the book folder. Leave empty if there is no PDF";
   document.querySelector("#field-epub").value = book && book.epubPath ? book.epubPath : "";
-  document.querySelector("#field-epub").placeholder = "Can be left empty, otherwise must be an EPUB file";
+  document.querySelector("#field-epub").placeholder = "Relative to the book folder. Leave empty if there is no EPUB";
   document.querySelector("#field-cover").value = "";
-  document.querySelector("#field-cover").placeholder = "Leave empty to use the first page";
+  document.querySelector("#field-cover").placeholder = "Relative to the book folder. Leave empty to use the first page";
   document.querySelector("#field-notes-path").value = book && book.notesPath ? book.notesPath : "";
-  document.querySelector("#field-notes-path").placeholder = "Path to a txt notes file";
+  document.querySelector("#field-notes-path").placeholder = "Relative to the book folder";
   document.querySelector("#field-title").value = book ? book.title : "";
   document.querySelector("#field-author").value = book ? book.author : "";
   document.querySelector("#field-year").value = book && book.year != null ? String(book.year) : "";
