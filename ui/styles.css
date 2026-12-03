@@ -701,10 +701,15 @@ input[type="search"] { width: 220px; }
   display: block;
 }
 
-.badge {
+.badges {
   position: absolute;
   right: 6px;
   bottom: 6px;
+  display: flex;
+  gap: 3px;
+}
+
+.badge {
   background: rgba(36, 31, 26, 0.82);
   color: var(--accent-ink);
   font-size: calc(var(--book-width) * 0.065);

@@ -855,6 +855,13 @@ function ratingMark(score) {
   return mark;
 }
 
+function formatLabels(book) {
+  const labels = [];
+  if (book.pdfPath && book.pdfPath.trim()) labels.push("PDF");
+  if (book.epubPath && book.epubPath.trim()) labels.push("EPUB");
+  return labels;
+}
+
 function bookTile(book) {
   const article = document.createElement("article");
   article.className = "book";
@@ -863,10 +870,15 @@ function bookTile(book) {
   const image = document.createElement("img");
   image.alt = book.title;
   image.src = coverSrc(book.id);
-  const badge = document.createElement("span");
-  badge.className = "badge";
-  badge.textContent = book.formatLabel;
-  if (!book.formatLabel) badge.hidden = true;
+  const badges = document.createElement("span");
+  badges.className = "badges";
+  for (const label of formatLabels(book)) {
+    const badge = document.createElement("span");
+    badge.className = "badge";
+    badge.textContent = label;
+    badges.append(badge);
+  }
+  if (!badges.childElementCount) badges.hidden = true;
   const score = bookRating(book);
   const title = document.createElement("p");
   title.className = "book-title";
@@ -875,7 +887,7 @@ function bookTile(book) {
   label.textContent = book.title;
   if (BOOK_COLORS.has(book.color)) label.style.backgroundColor = book.color;
   title.append(label);
-  frame.append(image, badge);
+  frame.append(image, badges);
   if (book.notesPath && book.notesPath.trim()) frame.append(notesMark());
   if (score != null) frame.append(ratingMark(score));
   article.append(frame, title);
