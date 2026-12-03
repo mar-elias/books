@@ -149,7 +149,7 @@ impl Library {
             conn,
             covers_dir: covers_dir.to_path_buf(),
         };
-        library.migrate()?;
+        library.create_schema()?;
         Ok(library)
     }
 
@@ -641,7 +641,7 @@ impl Library {
         Ok(())
     }
 
-    fn migrate(&self) -> Result<(), DbError> {
+    fn create_schema(&self) -> Result<(), DbError> {
         self.conn.execute_batch(
             "PRAGMA foreign_keys = ON;
              CREATE TABLE IF NOT EXISTS books (
@@ -649,7 +649,6 @@ impl Library {
                  title TEXT NOT NULL,
                  author TEXT NOT NULL DEFAULT '',
                  year INTEGER,
-                 file_path TEXT UNIQUE,
                  folder_path TEXT,
                  pdf_path TEXT,
                  epub_path TEXT,
@@ -697,280 +696,12 @@ impl Library {
                  PRIMARY KEY (list_id, book_id)
              );
              CREATE INDEX IF NOT EXISTS books_author ON books(author);
-             CREATE INDEX IF NOT EXISTS books_title ON books(title);",
-        )?;
-        self.allow_books_without_files()?;
-        self.add_book_color()?;
-        self.add_book_notes()?;
-        self.add_book_notes_path()?;
-        self.add_catalog_positions()?;
-        self.add_book_dates()?;
-        self.add_book_rating()?;
-        self.add_catalog_colors()?;
-        self.add_book_locations()?;
-        Ok(())
-    }
-
-    fn add_book_locations(&self) -> Result<(), DbError> {
-        for (column, sql) in [
-            ("folder_path", "ALTER TABLE books ADD COLUMN folder_path TEXT"),
-            ("pdf_path", "ALTER TABLE books ADD COLUMN pdf_path TEXT"),
-            ("epub_path", "ALTER TABLE books ADD COLUMN epub_path TEXT"),
-        ] {
-            if !self.has_column("books", column)? {
-                self.conn.execute(sql, [])?;
-            }
-        }
-        self.conn.execute_batch(
-            "DROP INDEX IF EXISTS books_pdf_path;
-             DROP INDEX IF EXISTS books_epub_path;",
-        )?;
-        if self.has_column("books", "file_path")? {
-            self.copy_file_paths()?;
-        }
-        self.relativize_book_paths()?;
-        self.conn.execute_batch(
-            "CREATE UNIQUE INDEX IF NOT EXISTS books_folder_pdf
+             CREATE INDEX IF NOT EXISTS books_title ON books(title);
+             CREATE UNIQUE INDEX IF NOT EXISTS books_folder_pdf
                  ON books(IFNULL(folder_path, ''), pdf_path) WHERE pdf_path IS NOT NULL;
              CREATE UNIQUE INDEX IF NOT EXISTS books_folder_epub
                  ON books(IFNULL(folder_path, ''), epub_path) WHERE epub_path IS NOT NULL;",
         )?;
-        Ok(())
-    }
-
-    fn copy_file_paths(&self) -> Result<(), DbError> {
-        let rows = {
-            let mut stmt = self.conn.prepare(
-                "SELECT id, file_path, format FROM books
-                 WHERE file_path IS NOT NULL AND length(trim(file_path)) > 0",
-            )?;
-            stmt.query_map([], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?
-        };
-        for (id, file_path, format) in rows {
-            let path = Path::new(&file_path);
-            let extension = path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            let kind = if format == "pdf" || format == "epub" {
-                format.as_str()
-            } else if extension == "pdf" || extension == "epub" {
-                extension.as_str()
-            } else {
-                ""
-            };
-            if kind == "pdf" {
-                self.conn.execute(
-                    "UPDATE books SET pdf_path = ?1 WHERE id = ?2 AND pdf_path IS NULL",
-                    params![file_path, id],
-                )?;
-            } else if kind == "epub" {
-                self.conn.execute(
-                    "UPDATE books SET epub_path = ?1 WHERE id = ?2 AND epub_path IS NULL",
-                    params![file_path, id],
-                )?;
-            }
-            if let Some(folder) = path.parent().map(|folder| folder.to_string_lossy().into_owned())
-            {
-                if !folder.is_empty() {
-                    self.conn.execute(
-                        "UPDATE books SET folder_path = ?1 WHERE id = ?2 AND folder_path IS NULL",
-                        params![folder, id],
-                    )?;
-                }
-            }
-            self.conn
-                .execute("UPDATE books SET file_path = NULL WHERE id = ?1", params![id])?;
-        }
-        Ok(())
-    }
-
-    fn relativize_book_paths(&self) -> Result<(), DbError> {
-        let rows = {
-            let mut stmt = self.conn.prepare(
-                "SELECT id, folder_path, pdf_path, epub_path, notes_path FROM books",
-            )?;
-            stmt.query_map([], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                    row.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                    row.get::<_, Option<String>>(3)?.unwrap_or_default(),
-                    row.get::<_, Option<String>>(4)?.unwrap_or_default(),
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?
-        };
-        for (id, folder, pdf, epub, notes) in rows {
-            let pdf = path_inside_folder(&folder, &pdf);
-            let epub = path_inside_folder(&folder, &epub);
-            let notes = path_inside_folder(&folder, &notes);
-            if pdf.is_none() && epub.is_none() && notes.is_none() {
-                continue;
-            }
-            self.conn.execute(
-                "UPDATE books
-                 SET pdf_path = COALESCE(?1, pdf_path),
-                     epub_path = COALESCE(?2, epub_path),
-                     notes_path = COALESCE(?3, notes_path)
-                 WHERE id = ?4",
-                params![pdf, epub, notes, id],
-            )?;
-        }
-        Ok(())
-    }
-
-    fn add_catalog_colors(&self) -> Result<(), DbError> {
-        for table in ["categories", "tags", "lists"] {
-            if self.has_column(table, "color")? {
-                continue;
-            }
-            self.conn
-                .execute(&format!("ALTER TABLE {table} ADD COLUMN color TEXT"), [])?;
-        }
-        Ok(())
-    }
-
-    fn add_book_rating(&self) -> Result<(), DbError> {
-        if self.has_column("books", "rating")? {
-            return Ok(());
-        }
-        self.conn
-            .execute("ALTER TABLE books ADD COLUMN rating INTEGER", [])?;
-        Ok(())
-    }
-
-    fn add_book_dates(&self) -> Result<(), DbError> {
-        if !self.has_column("books", "added_at")? {
-            self.conn
-                .execute("ALTER TABLE books ADD COLUMN added_at TEXT", [])?;
-        }
-        if !self.has_column("books", "modified_at")? {
-            self.conn
-                .execute("ALTER TABLE books ADD COLUMN modified_at TEXT", [])?;
-        }
-        Ok(())
-    }
-
-    fn add_catalog_positions(&self) -> Result<(), DbError> {
-        self.add_position_column("categories")?;
-        self.add_position_column("tags")?;
-        Ok(())
-    }
-
-    fn add_position_column(&self, table: &str) -> Result<(), DbError> {
-        if self.has_column(table, "position")? {
-            return Ok(());
-        }
-        self.conn.execute(
-            &format!("ALTER TABLE {table} ADD COLUMN position INTEGER NOT NULL DEFAULT 0"),
-            [],
-        )?;
-        let ids = {
-            let mut stmt = self.conn.prepare(&format!(
-                "SELECT id FROM {table} ORDER BY name COLLATE NOCASE, id"
-            ))?;
-            stmt.query_map([], |row| row.get(0))?
-                .collect::<Result<Vec<i64>, _>>()?
-        };
-        let tx = self.conn.unchecked_transaction()?;
-        for (position, id) in ids.iter().enumerate() {
-            tx.execute(
-                &format!("UPDATE {table} SET position = ?1 WHERE id = ?2"),
-                params![position as i64, id],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
-    fn has_column(&self, table: &str, column: &str) -> Result<bool, DbError> {
-        let mut stmt = self
-            .conn
-            .prepare(&format!("PRAGMA table_info({table})"))?;
-        let names = stmt
-            .query_map([], |row| row.get::<_, String>(1))?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(names.iter().any(|name| name == column))
-    }
-
-    fn add_book_notes_path(&self) -> Result<(), DbError> {
-        if self.has_column("books", "notes_path")? {
-            return Ok(());
-        }
-        self.conn
-            .execute("ALTER TABLE books ADD COLUMN notes_path TEXT", [])?;
-        Ok(())
-    }
-
-    fn add_book_notes(&self) -> Result<(), DbError> {
-        let mut stmt = self.conn.prepare("PRAGMA table_info(books)")?;
-        let columns = stmt
-            .query_map([], |row| row.get::<_, String>(1))?
-            .collect::<Result<Vec<_>, _>>()?;
-        if columns.iter().any(|name| name == "notes") {
-            return Ok(());
-        }
-        self.conn.execute("ALTER TABLE books ADD COLUMN notes TEXT", [])?;
-        Ok(())
-    }
-
-    fn add_book_color(&self) -> Result<(), DbError> {
-        let mut stmt = self.conn.prepare("PRAGMA table_info(books)")?;
-        let columns = stmt
-            .query_map([], |row| row.get::<_, String>(1))?
-            .collect::<Result<Vec<_>, _>>()?;
-        if columns.iter().any(|name| name == "color") {
-            return Ok(());
-        }
-        self.conn.execute("ALTER TABLE books ADD COLUMN color TEXT", [])?;
-        Ok(())
-    }
-
-    fn allow_books_without_files(&self) -> Result<(), DbError> {
-        let sql: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'books'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let Some(sql) = sql else {
-            return Ok(());
-        };
-        if !sql.contains("file_path TEXT NOT NULL") {
-            return Ok(());
-        }
-        self.conn.execute("PRAGMA foreign_keys = OFF", [])?;
-        self.conn.execute_batch(
-            "BEGIN;
-             CREATE TABLE books_next (
-                 id INTEGER PRIMARY KEY,
-                 title TEXT NOT NULL,
-                 author TEXT NOT NULL DEFAULT '',
-                 year INTEGER,
-                 file_path TEXT UNIQUE,
-                 format TEXT CHECK (format IS NULL OR format IN ('pdf', 'epub')),
-                 cover_path TEXT
-             );
-             INSERT INTO books_next (id, title, author, year, file_path, format, cover_path)
-             SELECT id, title, author, year, file_path, format, cover_path FROM books;
-             DROP TABLE books;
-             ALTER TABLE books_next RENAME TO books;
-             CREATE INDEX IF NOT EXISTS books_author ON books(author);
-             CREATE INDEX IF NOT EXISTS books_title ON books(title);
-             COMMIT;",
-        )?;
-        self.conn.execute("PRAGMA foreign_keys = ON", [])?;
         Ok(())
     }
 
@@ -1106,20 +837,6 @@ fn map_unique(err: rusqlite::Error, kind: UniqueKind) -> DbError {
 
 fn none_if_empty(value: &str) -> Option<&str> {
     if value.is_empty() { None } else { Some(value) }
-}
-
-fn path_inside_folder(folder: &str, path: &str) -> Option<String> {
-    if folder.is_empty() || path.is_empty() {
-        return None;
-    }
-    let path = Path::new(path);
-    if !path.is_absolute() {
-        return None;
-    }
-    path.strip_prefix(folder)
-        .ok()
-        .map(|relative| relative.to_string_lossy().into_owned())
-        .filter(|relative| !relative.is_empty())
 }
 
 fn map_book_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Book> {
@@ -1372,51 +1089,6 @@ mod tests {
     }
 
     #[test]
-    fn old_catalogs_keep_books_when_paths_become_optional() {
-        let dir = std::env::temp_dir().join(format!(
-            "ebook-reader-migrate-{}-{}",
-            std::process::id(),
-            unique_suffix()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let db_path = dir.join("library.db");
-        {
-            let conn = Connection::open(&db_path).unwrap();
-            conn.execute_batch(
-                "CREATE TABLE books (
-                     id INTEGER PRIMARY KEY,
-                     title TEXT NOT NULL,
-                     author TEXT NOT NULL DEFAULT '',
-                     year INTEGER,
-                     file_path TEXT NOT NULL UNIQUE,
-                     format TEXT NOT NULL CHECK (format IN ('pdf', 'epub')),
-                     cover_path TEXT
-                 );
-                 INSERT INTO books (title, author, year, file_path, format)
-                 VALUES ('Dune', 'Frank Herbert', 1965, '/books/dune.epub', 'epub');",
-            )
-            .unwrap();
-        }
-        let library = Library::open(&db_path, &dir.join("covers")).unwrap();
-        let books = library.books(&BookScope::All).unwrap();
-        assert_eq!(books.len(), 1);
-        assert_eq!(books[0].title, "Dune");
-        assert_eq!(books[0].epub_path, "dune.epub");
-        assert_eq!(books[0].pdf_path, "");
-        assert_eq!(books[0].folder_path, "/books");
-        assert!(books[0].added_at.is_none());
-        assert!(books[0].modified_at.is_none());
-        library.add_book(&pathless("Notes")).unwrap();
-        library.add_book(&pathless("More")).unwrap();
-        assert_eq!(library.books(&BookScope::All).unwrap().len(), 3);
-        assert_eq!(library.books(&BookScope::All).unwrap()[0].color, "");
-        assert_eq!(library.books(&BookScope::All).unwrap()[0].notes, "");
-        assert_eq!(library.books(&BookScope::All).unwrap()[0].notes_path, "");
-        let _ = fs::remove_dir_all(dir);
-    }
-
-    #[test]
     fn book_notes_are_saved_and_cleared() {
         let (library, dir) = temp_library();
         let mut item = draft("Dune", "Frank Herbert", "/books/dune.epub");
@@ -1478,48 +1150,6 @@ mod tests {
     }
 
     #[test]
-    fn catalogs_without_notes_gain_the_column() {
-        let dir = std::env::temp_dir().join(format!(
-            "ebook-reader-notes-{}-{}",
-            std::process::id(),
-            unique_suffix()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let db_path = dir.join("library.db");
-        {
-            let conn = Connection::open(&db_path).unwrap();
-            conn.execute_batch(
-                "CREATE TABLE books (
-                     id INTEGER PRIMARY KEY,
-                     title TEXT NOT NULL,
-                     author TEXT NOT NULL DEFAULT '',
-                     year INTEGER,
-                     file_path TEXT UNIQUE,
-                     format TEXT CHECK (format IS NULL OR format IN ('pdf', 'epub')),
-                     cover_path TEXT,
-                     color TEXT
-                 );
-                 INSERT INTO books (title, author, color)
-                 VALUES ('Dune', 'Frank Herbert', '#fa517e');",
-            )
-            .unwrap();
-        }
-        let library = Library::open(&db_path, &dir.join("covers")).unwrap();
-        let books = library.books(&BookScope::All).unwrap();
-        assert_eq!(books[0].title, "Dune");
-        assert_eq!(books[0].color, "#fa517e");
-        assert_eq!(books[0].notes, "");
-        let mut item = draft("Dune", "Frank Herbert", "/books/dune.epub");
-        item.color = "#fa517e".to_string();
-        item.notes = "Keep the map.".to_string();
-        let updated = library.update_book(books[0].id, &item).unwrap();
-        assert_eq!(updated.notes, "Keep the map.");
-        assert_eq!(updated.color, "#fa517e");
-        let _ = fs::remove_dir_all(dir);
-    }
-
-    #[test]
     fn book_color_is_saved_and_cleared() {
         let (library, dir) = temp_library();
         let mut item = draft("Dune", "Frank Herbert", "/books/dune.epub");
@@ -1535,42 +1165,10 @@ mod tests {
 
     #[test]
     fn catalog_color_is_saved_and_cleared() {
-        let dir = std::env::temp_dir().join(format!(
-            "ebook-reader-catalog-color-{}-{}",
-            std::process::id(),
-            unique_suffix()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let db_path = dir.join("library.db");
-        {
-            let conn = Connection::open(&db_path).unwrap();
-            conn.execute_batch(
-                "CREATE TABLE categories (
-                     id INTEGER PRIMARY KEY,
-                     name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-                     position INTEGER NOT NULL DEFAULT 0
-                 );
-                 INSERT INTO categories (name, position) VALUES ('History', 0);
-                 CREATE TABLE tags (
-                     id INTEGER PRIMARY KEY,
-                     name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-                     position INTEGER NOT NULL DEFAULT 0
-                 );
-                 INSERT INTO tags (name, position) VALUES ('favorite', 0);
-                 CREATE TABLE lists (
-                     id INTEGER PRIMARY KEY,
-                     name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-                     position INTEGER NOT NULL
-                 );
-                 INSERT INTO lists (name, position) VALUES ('Weekend', 0);",
-            )
-            .unwrap();
-        }
-        let library = Library::open(&db_path, &dir.join("covers")).unwrap();
-        let category = &library.categories().unwrap()[0];
-        let tag = &library.tags().unwrap()[0];
-        let list = &library.lists().unwrap()[0];
+        let (library, dir) = temp_library();
+        let category = library.create_category("History").unwrap();
+        let tag = library.create_tag("favorite").unwrap();
+        let list = library.create_list("Weekend").unwrap();
         assert_eq!(category.color, "");
         assert_eq!(tag.color, "");
         assert_eq!(list.color, "");
@@ -1626,34 +1224,12 @@ mod tests {
 
     #[test]
     fn catalog_order_rename_and_delete() {
-        let dir = std::env::temp_dir().join(format!(
-            "ebook-reader-order-{}-{}",
-            std::process::id(),
-            unique_suffix()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let db_path = dir.join("library.db");
-        {
-            let conn = Connection::open(&db_path).unwrap();
-            conn.execute_batch(
-                "CREATE TABLE categories (
-                     id INTEGER PRIMARY KEY,
-                     name TEXT NOT NULL UNIQUE COLLATE NOCASE
-                 );
-                 INSERT INTO categories (name) VALUES ('Zebra');
-                 INSERT INTO categories (name) VALUES ('Alpha');
-                 INSERT INTO categories (name) VALUES ('Middle');
-                 CREATE TABLE tags (
-                     id INTEGER PRIMARY KEY,
-                     name TEXT NOT NULL UNIQUE COLLATE NOCASE
-                 );
-                 INSERT INTO tags (name) VALUES ('zeta');
-                 INSERT INTO tags (name) VALUES ('alpha');",
-            )
-            .unwrap();
-        }
-        let library = Library::open(&db_path, &dir.join("covers")).unwrap();
+        let (library, dir) = temp_library();
+        library.create_category("Alpha").unwrap();
+        library.create_category("Middle").unwrap();
+        library.create_category("Zebra").unwrap();
+        library.create_tag("alpha").unwrap();
+        library.create_tag("zeta").unwrap();
         let names = |items: Vec<NameCount>| items.into_iter().map(|item| item.name).collect::<Vec<_>>();
         assert_eq!(
             names(library.categories().unwrap()),
