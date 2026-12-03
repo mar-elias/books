@@ -606,9 +606,9 @@ input[type="search"] { width: 220px; }
 
 .book-row {
   width: auto;
-  min-height: 40px;
-  padding-top: 8px;
-  padding-bottom: 8px;
+  min-height: 20px;
+  padding-top: 0px;
+  padding-bottom: 0px;
   border-bottom: 1px solid var(--line);
 }
 
