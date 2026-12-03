@@ -536,7 +536,7 @@ input[type="search"] { width: 220px; }
 
 #content.covers-view {
   padding: 0;
-  background-color: #c6a36e;
+  background-color: #a56b38;
   background-image: url("wood-bg.jpg");
   background-size: 512px 512px;
   background-repeat: repeat;
@@ -675,10 +675,11 @@ input[type="search"] { width: 220px; }
   --cover-height: calc(var(--book-width) * 3 / 2);
   --title-size: calc(var(--book-width) * 0.094);
   --title-height: calc(var(--title-size) * 2.6);
-  --shelf-height: 22px;
-  --shelf-overlap: 4px;
+  --shelf-height: 20px;
+  --shelf-shadow: 16px;
+  --shelf-overlap: 3px;
   --shelf-top: calc(var(--cover-height) - var(--shelf-overlap));
-  --title-margin: calc(var(--shelf-height) - var(--shelf-overlap) + 10px);
+  --title-margin: calc(var(--shelf-height) - var(--shelf-overlap) + var(--shelf-shadow) + 4px);
   --row-gap: 36px;
   --tile-height: calc(var(--cover-height) + var(--title-margin) + var(--title-height));
   --row-pitch: calc(var(--tile-height) + var(--row-gap));
@@ -691,14 +692,17 @@ input[type="search"] { width: 220px; }
   padding: 28px 24px 40px;
   background-image: linear-gradient(
     to bottom,
-    transparent var(--shelf-top),
-    rgba(255, 236, 208, 0.72) calc(var(--shelf-top) + 2px),
-    rgba(244, 214, 168, 0.55) calc(var(--shelf-top) + 3px),
-    rgba(236, 204, 154, 0.62) calc(var(--shelf-top) + var(--shelf-height) - 5px),
-    rgba(196, 150, 96, 0.7) calc(var(--shelf-top) + var(--shelf-height) - 3px),
-    #c9a36c calc(var(--shelf-top) + var(--shelf-height) - 1px),
-    rgba(150, 108, 62, 0.28) calc(var(--shelf-top) + var(--shelf-height)),
-    transparent calc(var(--shelf-top) + var(--shelf-height) + 8px)
+    transparent calc(var(--shelf-top) - 18px),
+    rgba(62, 28, 8, 0.22) var(--shelf-top),
+    #fff3d8 var(--shelf-top),
+    #f0d2a2 calc(var(--shelf-top) + 1px),
+    #e4bc82 calc(var(--shelf-top) + 2px),
+    #d7a664 calc(var(--shelf-top) + 7px),
+    #c48d48 calc(var(--shelf-top) + var(--shelf-height) - 4px),
+    #8a5528 calc(var(--shelf-top) + var(--shelf-height) - 1px),
+    rgba(48, 22, 8, 0.42) calc(var(--shelf-top) + var(--shelf-height)),
+    rgba(48, 22, 8, 0.16) calc(var(--shelf-top) + var(--shelf-height) + 8px),
+    transparent calc(var(--shelf-top) + var(--shelf-height) + var(--shelf-shadow))
   );
   background-size: 100% var(--row-pitch);
   background-repeat: repeat-y;
@@ -709,6 +713,16 @@ input[type="search"] { width: 220px; }
 
 .grid .book-title {
   margin-top: var(--title-margin);
+  text-shadow: 0 1px 2px rgba(48, 24, 8, 0.55);
+}
+
+.grid .book-title span[style] {
+  color: var(--ink);
+  text-shadow: none;
+}
+
+.grid .cover {
+  box-shadow: 0 2px 5px rgba(40, 18, 8, 0.4);
 }
 
 .book {
