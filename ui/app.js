@@ -546,6 +546,7 @@ function render() {
   renderLists();
   content.classList.toggle("authors-view", viewState.kind === "authors");
   content.classList.toggle("list-view", bookView === "list" && viewState.kind !== "authors");
+  content.classList.remove("covers-view");
   applyBookView();
   if (viewState.kind === "authors") renderAuthors();
   else renderBooks();
@@ -686,6 +687,7 @@ function renderBooks() {
   const previous = content.querySelector(".book-list");
   const scrollTop = previous ? previous.scrollTop : 0;
   content.replaceChildren();
+  content.classList.toggle("covers-view", bookView !== "list" && visible.length > 0);
   if (bookView === "list") {
     content.append(bookList(visible, filtering));
     const list = content.querySelector(".book-list");

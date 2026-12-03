@@ -534,6 +534,15 @@ input[type="search"] { width: 220px; }
   overflow: hidden;
 }
 
+#content.covers-view {
+  padding: 0;
+  background-color: #c6a36e;
+  background-image: url("wood-bg.jpg");
+  background-size: 512px 512px;
+  background-repeat: repeat;
+  background-attachment: local;
+}
+
 .book-list {
   display: flex;
   flex-direction: column;
@@ -663,10 +672,43 @@ input[type="search"] { width: 220px; }
 }
 
 .grid {
+  --cover-height: calc(var(--book-width) * 3 / 2);
+  --title-size: calc(var(--book-width) * 0.094);
+  --title-height: calc(var(--title-size) * 2.6);
+  --shelf-height: 22px;
+  --shelf-overlap: 4px;
+  --shelf-top: calc(var(--cover-height) - var(--shelf-overlap));
+  --title-margin: calc(var(--shelf-height) - var(--shelf-overlap) + 10px);
+  --row-gap: 36px;
+  --tile-height: calc(var(--cover-height) + var(--title-margin) + var(--title-height));
+  --row-pitch: calc(var(--tile-height) + var(--row-gap));
   display: grid;
   grid-template-columns: repeat(auto-fill, var(--book-width));
   justify-content: start;
-  gap: 28px 20px;
+  align-content: start;
+  gap: var(--row-gap) 20px;
+  width: 100%;
+  padding: 28px 24px 40px;
+  background-image: linear-gradient(
+    to bottom,
+    transparent var(--shelf-top),
+    rgba(255, 236, 208, 0.72) calc(var(--shelf-top) + 2px),
+    rgba(244, 214, 168, 0.55) calc(var(--shelf-top) + 3px),
+    rgba(236, 204, 154, 0.62) calc(var(--shelf-top) + var(--shelf-height) - 5px),
+    rgba(196, 150, 96, 0.7) calc(var(--shelf-top) + var(--shelf-height) - 3px),
+    #c9a36c calc(var(--shelf-top) + var(--shelf-height) - 1px),
+    rgba(150, 108, 62, 0.28) calc(var(--shelf-top) + var(--shelf-height)),
+    transparent calc(var(--shelf-top) + var(--shelf-height) + 8px)
+  );
+  background-size: 100% var(--row-pitch);
+  background-repeat: repeat-y;
+  background-position: left top;
+  background-origin: content-box;
+  background-clip: content-box;
+}
+
+.grid .book-title {
+  margin-top: var(--title-margin);
 }
 
 .book {
