@@ -47,8 +47,10 @@ Okular is used to open books; if it is not installed, the file opens with `xdg-o
         cargo build --release
         ./target/release/ebook-reader
 
-        # This will produce installers (deb, appimage and rpm):
-        cargo tauri build
+        # Produce installers:
+        cargo tauri build --bundles appimage # appimage only
+        cargo tauri build # deb, appimage and rpm
+
 ```
 
 # Storage:
